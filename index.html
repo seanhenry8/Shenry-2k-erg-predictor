@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rowing 2k predictor</title>
+<meta name="description" content="Enter your peak power, 1 minute and 30r20 erg results to predict your 2k and find your weakest area.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#000;color-scheme:light;font:17px/1.5 Arial,Helvetica,sans-serif}
+main{max-width:640px;margin:auto;padding:40px 20px 64px}
+h1{font-size:32px;line-height:1.15;margin:0 0 8px}
+h2{font-size:21px;line-height:1.25;margin:36px 0 8px}
+p{margin:0 0 10px}
+a{color:#000}
+.field{margin-top:18px}
+label{display:block;font-weight:bold;margin-bottom:4px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:8px}
+input,select,button{width:100%;height:46px;font:inherit;color:#000;background:#fff;border:1px solid #000;border-radius:0;padding:0 10px}
+button{margin-top:22px;background:#000;color:#fff;font-weight:bold;cursor:pointer}
+button:disabled{background:#fff;color:#000;border-style:dashed;cursor:wait}
+:focus-visible{outline:2px solid #000;outline-offset:2px}
+#status{margin:14px 0 0}
+#status.bad{font-weight:bold}
+#result{border-top:1px solid #000;margin-top:28px;padding-top:24px}
+#time{font-size:72px;font-weight:bold;line-height:1.1}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px 8px 9px 0;border-bottom:1px solid #000}
+.weak td{font-weight:bold}
+</style>
+</head>
+<body>
+<main>
+<h1>Rowing 2k predictor</h1>
+<p>Enter three erg tests to predict your 2k and find your weakest area.</p>
+
+<form id="form" novalidate>
+  <div class="field">
+    <label for="peak">Peak power, highest stroke in watts</label>
+    <input id="peak" inputmode="decimal" autocomplete="off">
+  </div>
+  <div class="field">
+    <label for="one">1 minute test</label>
+    <div class="pair">
+      <input id="one" autocomplete="off">
+      <select id="oneUnit" aria-label="1 minute unit">
+        <option value="w">watts</option><option value="m">metres</option><option value="s">split /500m</option>
+      </select>
+    </div>
+  </div>
+  <div class="field">
+    <label for="r20">30r20 test</label>
+    <div class="pair">
+      <input id="r20" autocomplete="off">
+      <select id="r20Unit" aria-label="30r20 unit">
+        <option value="s">split /500m</option><option value="m">metres</option><option value="w">watts</option>
+      </select>
+    </div>
+  </div>
+  <button id="go" disabled>Predict my 2k</button>
+</form>
+<p id="status" role="status">Starting Python. This takes a few seconds the first time.</p>
+
+<section id="result" aria-live="polite" hidden>
+  <div>Predicted 2k</div>
+  <div id="time"></div>
+  <div id="pace"></div>
+  <div id="range"></div>
+
+  <h2 id="headline"></h2>
+  <p id="explanation"></p>
+
+  <h2 id="trainTitle"></h2>
+  <p id="train"></p>
+  <p id="gain"></p>
+
+  <h2>Your tests</h2>
+  <table>
+    <thead><tr><th>Test</th><th>Watts</th><th>Points to 2k</th><th>Counts for</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</section>
+
+<h2>How it works</h2>
+<p>Each test is turned into the 2k it usually goes with. In a balanced rower, peak power is about 215% of 2k watts, the 1 minute about 153% and the 30r20 about 70%.</p>
+<p>The three are then averaged. The 30r20 and 1 minute count the most, and peak power the least. The test that points to the slowest 2k is your weakest.</p>
+<p>Source: <a href="https://concept2.com/training/watts-calculator">Concept2 watts formula</a></p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/pyodide@0.29.5/pyodide.js"></script>
+<script>
+{
+// The calculation is all in rowing_predictor.py. This script runs that file
+// in the browser with Pyodide and shows what it returns.
+const PYODIDE = 'https://cdn.jsdelivr.net/npm/pyodide@0.29.5/', KEY = 'rowing-2k-1';
+const $ = id => document.getElementById(id);
+const FIELDS = ['peak', 'one', 'oneUnit', 'r20', 'r20Unit'];
+const EXAMPLE = {peak: '730', one: '480', oneUnit: 'w', r20: '1:52.0', r20Unit: 's'};
+const HINT = {one: {w: '480', m: '328', s: '1:31.5'}, r20: {s: '1:52.0', m: '8035', w: '249'}};
+let program, example = true;
+
+function say(text, bad = false) {
+  $('status').textContent = text;
+  $('status').className = bad ? 'bad' : '';
+}
+function hints() {
+  for (const f of ['one', 'r20']) {
+    const unit = $(f + 'Unit').value;
+    $(f).placeholder = HINT[f][unit];
+    $(f).inputMode = unit === 's' ? 'text' : 'decimal';
+  }
+}
+function value(f) {
+  const unit = $(f + 'Unit').value, v = $(f).value.trim();
+  return unit === 's' ? v : v + unit;
+}
+
+function predict() {
+  if (!program) return;
+  $('result').hidden = true;   // never leave an old result under new inputs
+  if (['peak', 'one', 'r20'].some(f => !$(f).value.trim())) return say('Fill in all three tests.', true);
+  for (const [f, name] of [['one', '1 minute'], ['r20', '30r20']])
+    if ($(f + 'Unit').value === 's' && !$(f).value.includes(':'))
+      return say(`${name}: write a split like ${HINT[f].s}, or change the unit.`, true);
+  let r;
+  try {
+    const answer = program.predict_from_text($('peak').value, value('one'), value('r20'));
+    r = answer.toJs({dict_converter: Object.fromEntries});
+    answer.destroy();
+  } catch (e) {
+    const m = String(e.message).match(/ValueError: ([\s\S]*?)\s*$/);
+    return say(m ? m[1] : 'Something went wrong in the Python program.', true);
+  }
+  say(example ? 'This is a made-up example. Type over it with your own results.' : '');
+  $('time').textContent = r.time;
+  $('pace').textContent = `${r.split} /500m, ${r.watts} watts`;
+  $('range').textContent = `Likely between ${r.fast} and ${r.slow}`;
+  $('headline').textContent = r.headline;
+  $('explanation').textContent = r.explanation;
+  $('trainTitle').textContent = r.clear ? 'What to work on' : 'To lift your lowest test';
+  $('train').textContent = r.train;
+  $('gain').textContent = r.clear
+    ? `If it matched your other two tests, your predicted 2k would go from ${r.time} to about ${r.improved}.` : '';
+  $('rows').innerHTML = r.tests.map(t =>
+    `<tr class="${t.id === r.weakest ? 'weak' : ''}"><td>${t.name}</td><td>${t.watts}</td><td>${t.points_to_time}</td><td>${t.weight_percent}%</td></tr>`).join('');
+  $('result').hidden = false;
+}
+
+let start = EXAMPLE;
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY));
+  if (saved && FIELDS.every(f => typeof saved[f] === 'string')) { start = saved; example = false; }
+} catch {}
+FIELDS.forEach(f => $(f).value = start[f]);
+hints();
+$('form').addEventListener('input', e => {
+  example = false;
+  if (e.target.id.endsWith('Unit')) { $(e.target.id.replace('Unit', '')).value = ''; hints(); }
+  try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(FIELDS.map(f => [f, $(f).value])))); } catch {}
+});
+$('form').addEventListener('submit', e => { e.preventDefault(); predict(); });
+
+(async () => {
+  try {
+    if (location.protocol === 'file:') throw Error('file');
+    const [py, source] = await Promise.all([
+      loadPyodide({indexURL: PYODIDE}),
+      fetch('rowing_predictor.py', {cache: 'no-cache'}).then(r => {
+        if (!r.ok) throw Error('missing');
+        return r.text();
+      })]);
+    py.FS.writeFile('rowing_predictor.py', source);
+    program = py.pyimport('rowing_predictor');
+    $('go').disabled = false;
+    predict();
+  } catch (e) {
+    say(e.message === 'file' ? 'This page needs a web address to run Python. Run "python rowing_predictor.py --web", or open it from GitHub Pages.'
+      : e.message === 'missing' ? 'rowing_predictor.py was not found. Keep it in the same folder as index.html.'
+      : 'Python could not start. Check your internet connection and reload the page.', true);
+  }
+})();
+}
+</script>
+</body>
+</html>
