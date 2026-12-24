@@ -8,7 +8,8 @@ Enter three erg tests to predict your 2k time and find your weakest area.
 
 ## How to use it
 
-Open the website, type in your results and press **Predict my 2k**.
+Open the [2K Erg Predictor](https://seanhenry8.github.io/Shenry-2k-erg-predictor/), 
+enter your rowing results, and press **Predict my 2k**.
 
 Or run it with Python:
 
